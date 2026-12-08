@@ -45,6 +45,7 @@ public class OutboundFragment extends Fragment implements View.OnClickListener,
     Button carticle_process, direct_picking_v01_0001;
     Button store_grt_pick;
     Button store_grt_process;
+    Button hu_transfer_article_reversal;
     // TODO: Rename and change types of parameters
     private String mParam1;
     private String mParam2;
@@ -109,6 +110,7 @@ public class OutboundFragment extends Fragment implements View.OnClickListener,
         direct_picking_v01_0001 = view.findViewById(R.id.direct_picking_v01_0001);
         store_grt_pick = view.findViewById(R.id.store_grt_pick);
         store_grt_process = view.findViewById(R.id.store_grt_process);
+        hu_transfer_article_reversal = view.findViewById(R.id.hu_transfer_article_reversal);
 
         direct_picking.setOnClickListener(this);
         picking_against_picking.setOnClickListener(this);
@@ -124,6 +126,7 @@ public class OutboundFragment extends Fragment implements View.OnClickListener,
         direct_picking_v01_0001.setOnClickListener(this);
         store_grt_pick.setOnClickListener(this);
         store_grt_process.setOnClickListener(this);
+        hu_transfer_article_reversal.setOnClickListener(this);
 
         return view;
     }
@@ -208,6 +211,9 @@ public class OutboundFragment extends Fragment implements View.OnClickListener,
                 break;
             case R.id.store_grt_process:
                 fragment = new FragmentStoreGrtProcess();
+                break;
+            case R.id.hu_transfer_article_reversal:
+                fragment = MenuHuTransfer.newInstance();
                 break;
         }
         if (fragment != null) {

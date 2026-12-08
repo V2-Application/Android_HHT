@@ -73,10 +73,12 @@ public class FragmentCrateWisePutway extends Fragment implements View.OnClickLis
     private CrateDataAdapter dataAdapter;
     private int selectedIndex = -1;
     private AlertBox box;
+    private SharedPreferencesData prefs;
     private ProgressDialog dialog;
     private String url = "";
     private String werks = "";
     private String user = "";
+    private static final String PREF_LAST_CRATE = "CRATE_WISE_LAST_CRATE";
     private boolean loadInProgress;
     private int activeRequest;
     private int ttlCount;
@@ -113,10 +115,10 @@ public class FragmentCrateWisePutway extends Fragment implements View.OnClickLis
                              Bundle savedInstanceState) {
         View view = inflater.inflate(R.layout.fragment_crate_wise_putway, container, false);
         box = new AlertBox(getContext());
-        SharedPreferencesData data = new SharedPreferencesData(getContext());
-        url = data.read("URL");
-        werks = data.read("WERKS");
-        user = data.read("USER");
+        prefs = new SharedPreferencesData(getContext());
+        url = prefs.read("URL");
+        werks = prefs.read("WERKS");
+        user = prefs.read("USER");
 
         txtScanCrate = view.findViewById(R.id.txt_crate_wise_scan);
         txtTtl = view.findViewById(R.id.txt_crate_wise_ttl);
@@ -430,6 +432,9 @@ public class FragmentCrateWisePutway extends Fragment implements View.OnClickLis
             loadedRows.addAll(rows);
             if (!pendingCrate.isEmpty()) {
                 scannedCrates.add(pendingCrate);
+                if (prefs != null) {
+                    prefs.write(PREF_LAST_CRATE, pendingCrate);
+                }
             }
             for (CrateRow r : rows) {
                 if (!r.crate.isEmpty()) {

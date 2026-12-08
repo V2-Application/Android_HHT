@@ -88,6 +88,8 @@ public class FragmentPTLGrtHubSortingScanCrate extends Fragment implements View.
     private static final int REQUEST_EMPTY_SHORT_CLOSE = 5915;
     private static final String LOCAL_PREFS = "ptl_grt_hub_sorting";
     private static final String LOCAL_SESSION = "pending_session";
+    /** Pro HUB/ZONE written when the scanned article exists in ET_LTAP_DATA. */
+    private static final String LTAP_PRO_HUB = "DK04";
 
     private FragmentManager fm;
     private Context con;
@@ -120,6 +122,8 @@ public class FragmentPTLGrtHubSortingScanCrate extends Fragment implements View.
     private Map<String, Double> scannedQtyByArticleHub = new HashMap<>();
     private JSONArray referenceEtData = new JSONArray();
     private JSONArray referenceEanData = new JSONArray();
+    /** ET_LTAP_DATA (ARTICLE, EAN11, QUNANTITY, BIN) returned by MSA crate validate. */
+    private JSONArray referenceLtapData = new JSONArray();
     private JSONArray pendingScans = new JSONArray();
     private SharedPreferences localPreferences;
 
@@ -137,6 +141,8 @@ public class FragmentPTLGrtHubSortingScanCrate extends Fragment implements View.
     private String pendingRevCrateScan = "";
     private String lastArticleScanValue = "";
     private long lastArticleScanAtMs = 0;
+    /** Skips the hub-crate watcher while the field is filled in code. */
+    private boolean ignoreHubMapCrateChange = false;
 
     public FragmentPTLGrtHubSortingScanCrate() {
     }
@@ -483,6 +489,9 @@ public class FragmentPTLGrtHubSortingScanCrate extends Fragment implements View.
 
     private void addHubMapCrateEvents() {
         txtHubMapCrate.setOnEditorActionListener((v, actionId, event) -> {
+            if (ignoreHubMapCrateChange) {
+                return true;
+            }
             if (actionId == EditorInfo.IME_ACTION_DONE) {
                 UIFuncs.hideKeyboard(getActivity());
                 captureHubMapCrate(UIFuncs.toUpperTrim(txtHubMapCrate));
@@ -505,6 +514,9 @@ public class FragmentPTLGrtHubSortingScanCrate extends Fragment implements View.
 
             @Override
             public void afterTextChanged(Editable s) {
+                if (ignoreHubMapCrateChange) {
+                    return;
+                }
                 String value = s.toString().toUpperCase().trim();
                 if (!value.isEmpty() && scannerReading) {
                     captureHubMapCrate(value);
@@ -588,14 +600,73 @@ public class FragmentPTLGrtHubSortingScanCrate extends Fragment implements View.
         if (row == null || TextUtils.isEmpty(article)) {
             return false;
         }
-        String target = normalizeArticle(article);
-        String targetNoZeros = normalizeArticle(UIFuncs.removeLeadingZeros(article));
-        String rowArticle = normalizeArticle(row.optString("ARTICLE", ""));
-        String rowMatnr = normalizeArticle(row.optString("MATNR", ""));
-        return target.equals(rowArticle)
-                || target.equals(rowMatnr)
-                || targetNoZeros.equals(normalizeArticle(UIFuncs.removeLeadingZeros(rowArticle)))
-                || targetNoZeros.equals(normalizeArticle(UIFuncs.removeLeadingZeros(rowMatnr)));
+        String[] fields = {"ARTICLE", "MATNR", "MATERIAL", "EAN11", "LGEAN11"};
+        for (String field : fields) {
+            if (scanValuesMatch(article, row.optString(field, ""))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Compare a scan with a table value, ignoring case and leading zeros. */
+    private static boolean scanValuesMatch(String left, String right) {
+        if (TextUtils.isEmpty(left) || TextUtils.isEmpty(right)) {
+            return false;
+        }
+        if (normalizeArticle(left).equals(normalizeArticle(right))) {
+            return true;
+        }
+        String leftKey = normalizeArticle(UIFuncs.removeLeadingZeros(left.trim()));
+        String rightKey = normalizeArticle(UIFuncs.removeLeadingZeros(right.trim()));
+        return !leftKey.isEmpty() && leftKey.equals(rightKey);
+    }
+
+    private static String articleFromRow(JSONObject row) {
+        if (row == null) {
+            return "";
+        }
+        String article = row.optString("ARTICLE", "").trim();
+        if (article.isEmpty()) {
+            article = row.optString("MATNR", "").trim();
+        }
+        if (article.isEmpty()) {
+            article = row.optString("MATERIAL", "").trim();
+        }
+        return article;
+    }
+
+    /**
+     * First business row in an RFC table whose article or EAN matches the scan.
+     * Used for ET_DATA, ET_EAN_DATA, and ET_LTAP_DATA from MSA crate validate.
+     */
+    private JSONObject findMatchingValidateRow(JSONArray table, String barcode, String... metadataKeys) {
+        if (table == null || TextUtils.isEmpty(barcode)) {
+            return null;
+        }
+        for (int i = 0; i < table.length(); i++) {
+            JSONObject row = table.optJSONObject(i);
+            if (row == null || SapJsonRows.isMetadataRow(row, metadataKeys)) {
+                continue;
+            }
+            if (rowMatchesArticle(row, barcode)) {
+                return row;
+            }
+        }
+        return null;
+    }
+
+    private static boolean hasBusinessRows(JSONArray table, String... metadataKeys) {
+        if (table == null) {
+            return false;
+        }
+        for (int i = 0; i < table.length(); i++) {
+            JSONObject row = table.optJSONObject(i);
+            if (row != null && !SapJsonRows.isMetadataRow(row, metadataKeys)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private boolean rowMatchesHub(JSONObject row, String hub) {
@@ -787,7 +858,9 @@ public class FragmentPTLGrtHubSortingScanCrate extends Fragment implements View.
         if (TextUtils.isEmpty(validatedCrate) || TextUtils.isEmpty(emptyCrate)) {
             UIFuncs.errorSound(con);
             box.getBox("Validation", "Please scan MSA Crate and MSA REV Crate first.");
-            txtScanArticle.setText("");
+            resetArticleFields();
+            hubMapCrate = "";
+            txtHubMapCrate.setText("");
             if (TextUtils.isEmpty(validatedCrate)) {
                 txtScanCrate.requestFocus();
             } else {
@@ -796,19 +869,33 @@ public class FragmentPTLGrtHubSortingScanCrate extends Fragment implements View.
             return;
         }
 
+        // Scanned Article / EAN must exist in ET_DATA, ET_EAN_DATA, or ET_LTAP_DATA.
         JSONObject eanRow = findEanRow(barcode);
-        String article = barcode;
-        if (eanRow != null) {
-            article = eanRow.optString("ARTICLE", "").trim();
-            if (article.isEmpty()) {
-                article = eanRow.optString("MATNR", "").trim();
-            }
+        if (eanRow == null) {
+            eanRow = findMatchingValidateRow(referenceEanData, barcode, "EAN11", "ARTICLE");
+        }
+        JSONObject ltapRow = findMatchingValidateRow(referenceLtapData, barcode, "EAN11", "ARTICLE");
+        JSONObject etScanRow = findMatchingValidateRow(referenceEtData, barcode, "CRATE", "ARTICLE");
+        if (eanRow == null && ltapRow == null && etScanRow == null) {
+            handleArticleNotFound(barcode);
+            return;
+        }
+
+        String article = articleFromRow(eanRow);
+        if (article.isEmpty()) {
+            article = articleFromRow(ltapRow);
+        }
+        if (article.isEmpty()) {
+            article = articleFromRow(etScanRow);
         }
         if (article.isEmpty()) {
             article = barcode;
         }
 
-        String preferredHub = resolveHubFromEtRow(eanRow);
+        String preferredHub = resolveHubFromEtRow(etScanRow);
+        if (TextUtils.isEmpty(preferredHub)) {
+            preferredHub = resolveHubFromEtRow(eanRow);
+        }
         JSONObject etRow = findEtDataForArticleWithOpenQty(article, preferredHub);
         if (etRow == null && !barcode.equals(article)) {
             etRow = findEtDataForArticleWithOpenQty(barcode, preferredHub);
@@ -827,26 +914,124 @@ public class FragmentPTLGrtHubSortingScanCrate extends Fragment implements View.
         double alreadyScanned = getScannedQtyForArticleHub(etArticle, proposedHub);
         boolean hasOpenQuantity = etRow != null && maxQty > 0 && alreadyScanned < maxQty;
 
+        // DK04 is written to Pro HUB/ZONE only when this article is in ET_LTAP_DATA.
+        JSONObject ltapArticleRow = ltapRow;
+        if (ltapArticleRow == null) {
+            ltapArticleRow = findMatchingValidateRow(referenceLtapData, etArticle, "EAN11", "ARTICLE");
+        }
+        if (ltapArticleRow != null) {
+            applyLtapArticleHubCrate(etArticle, ltapArticleRow, etRow, packQty, maxQty,
+                    hasOpenQuantity, barcode);
+            return;
+        }
+
         // No open quantity (missing ET_DATA / qty finished) → logged-in HUB + local cache.
         if (!hasOpenQuantity) {
             storeArticleInCache(etArticle, barcode, packQty);
             return;
         }
 
-        // Has open quantity → HUB Crate Scan, then auto RFC (not cached).
-        currentArticle = etArticle;
-        currentEtRow = etRow;
-        currentMaxQty = maxQty;
-        currentScannedQty = alreadyScanned + packQty;
-        currentScanQty = packQty;
-
-        txtArticle.setText(UIFuncs.removeLeadingZeros(etArticle));
-        txtProposedHub.setText(proposedHub);
+        // Has open quantity and article is not in ET_LTAP_DATA → operator scans HUB crate.
+        bindMatchedArticle(etArticle, etRow, packQty, proposedHub, maxQty, alreadyScanned);
         hubMapCrate = "";
-        txtHubMapCrate.setText("");
+        setHubMapCrateText("");
         UIFuncs.enableInput(con, txtHubMapCrate);
         txtScanArticle.setText("");
         txtHubMapCrate.requestFocus();
+    }
+
+    /**
+     * Article found in ET_LTAP_DATA: show it in Article, put {@code DK04} in Pro HUB/ZONE,
+     * keep HUB Crate Scan disabled, and store the scan so SAVE can be used.
+     */
+    private void applyLtapArticleHubCrate(String etArticle, JSONObject ltapArticleRow,
+                                          JSONObject etRow, double packQty, double maxQty,
+                                          boolean hasOpenQuantity, String barcode) {
+        JSONObject sourceRow = ltapArticleRow != null ? ltapArticleRow : etRow;
+        String article = articleFromRow(sourceRow);
+        if (article.isEmpty()) {
+            article = etArticle;
+        }
+        double limit = maxQty;
+        if (!hasOpenQuantity || limit <= 0) {
+            limit = parseQty(ltapArticleRow, "QUNANTITY", "QUANTITY", 0);
+            if (limit <= 0) {
+                limit = parseQty(ltapArticleRow, "QTY", "", packQty);
+            }
+        }
+        double alreadyScanned = getScannedQtyForArticleHub(article, LTAP_PRO_HUB);
+        if (limit > 0 && alreadyScanned >= limit) {
+            UIFuncs.errorSound(con);
+            box.getBox("Validation", "Quantity completed for article "
+                    + UIFuncs.removeLeadingZeros(article) + ".");
+            txtScanArticle.setText("");
+            lastArticleScanValue = "";
+            lastArticleScanAtMs = 0;
+            txtScanArticle.requestFocus();
+            return;
+        }
+
+        bindMatchedArticle(article, sourceRow, packQty, LTAP_PRO_HUB, limit, alreadyScanned);
+        txtScanArticle.setText("");
+        hubMapCrate = LTAP_PRO_HUB;
+        setHubMapCrateText("");
+        UIFuncs.disableInput(con, txtHubMapCrate);
+
+        String ean = ltapArticleRow == null ? "" : ltapArticleRow.optString("EAN11", "").trim();
+        if (ean.isEmpty() || "EAN11".equalsIgnoreCase(ean)) {
+            ean = barcode;
+        }
+        appendPendingScan(article, ean, packQty, LTAP_PRO_HUB, true);
+        scannedQtyByArticleHub.put(articleHubKey(article, LTAP_PRO_HUB), alreadyScanned + packQty);
+
+        UIFuncs.enableInput(con, txtScanArticle);
+        txtScanArticle.requestFocus();
+        showDk04ReturnAlert(article);
+    }
+
+    /** Shown only when the scanned article is moved to DK04. */
+    private void showDk04ReturnAlert(String article) {
+        String displayArticle = UIFuncs.removeLeadingZeros(article);
+        String message = TextUtils.isEmpty(displayArticle)
+                ? "Return this to DK04."
+                : "Return " + displayArticle + " to DK04.";
+        UIFuncs.errorSound(con);
+        showBottomToast(message);
+    }
+
+    private void bindMatchedArticle(String etArticle, JSONObject sourceRow, double packQty,
+                                    String proposedHub, double maxQty, double alreadyScanned) {
+        currentArticle = etArticle;
+        currentEtRow = sourceRow;
+        currentMaxQty = maxQty;
+        currentScannedQty = alreadyScanned + packQty;
+        currentScanQty = packQty;
+        txtArticle.setText(UIFuncs.removeLeadingZeros(etArticle));
+        txtProposedHub.setText(proposedHub == null ? "" : proposedHub);
+    }
+
+    private void setHubMapCrateText(String value) {
+        ignoreHubMapCrateChange = true;
+        txtHubMapCrate.setText(value == null ? "" : value);
+        ignoreHubMapCrateChange = false;
+    }
+
+    /** Scanned article is not in ET_DATA, ET_EAN_DATA, or ET_LTAP_DATA. */
+    private void handleArticleNotFound(String barcode) {
+        UIFuncs.errorSound(con);
+        box.getBox("Err", "Article / EAN " + barcode + " not found in MSA Crate " + validatedCrate + ".");
+        resetArticleFields();
+        hubMapCrate = "";
+        txtHubMapCrate.setText("");
+        lastArticleScanValue = "";
+        lastArticleScanAtMs = 0;
+        UIFuncs.enableInput(con, txtScanArticle);
+        txtScanArticle.post(() -> {
+            if (txtScanArticle != null) {
+                txtScanArticle.setText("");
+                txtScanArticle.requestFocus();
+            }
+        });
     }
 
     /** Fallback Proposed HUB when article is not in ET_DATA / has no open qty: logged-in plant (WERKS). */
@@ -858,14 +1043,14 @@ public class FragmentPTLGrtHubSortingScanCrate extends Fragment implements View.
         UIFuncs.errorSound(con);
         String displayArticle = TextUtils.isEmpty(article) ? ean : article;
         String proposedHub = getUnmatchedProposedHub();
-        txtArticle.setText(UIFuncs.removeLeadingZeros(displayArticle));
-        txtProposedHub.setText(proposedHub);
         appendPendingScan(displayArticle, ean, quantity > 0 ? quantity : 1, proposedHub, false);
         UIFuncs.disableInput(con, txtHubMapCrate);
         txtHubMapCrate.setText("");
         hubMapCrate = "";
+        // Condition not matched (no open qty / unmatched) — clear Article + Pro HUB/ZONE.
+        resetArticleFields();
         showBottomToast("No open quantity. Stored with Proposed HUB " + proposedHub);
-        txtScanArticle.setText("");
+        UIFuncs.enableInput(con, txtScanArticle);
         txtScanArticle.requestFocus();
     }
 
@@ -903,10 +1088,10 @@ public class FragmentPTLGrtHubSortingScanCrate extends Fragment implements View.
                     REQUEST_TAG_HUB,
                     args);
         } catch (JSONException e) {
-            autoTagInProgress = false;
             Log.e(TAG, "requestMatchedArticleTag", e);
             box.getErrBox(e);
             UIFuncs.errorSound(con);
+            clearAfterHubTagFailure();
         }
     }
 
@@ -931,6 +1116,9 @@ public class FragmentPTLGrtHubSortingScanCrate extends Fragment implements View.
         String quantity = currentEtRow.optString("QUANTITY", "").trim();
         if (quantity.isEmpty()) {
             quantity = currentEtRow.optString("QTY", "").trim();
+        }
+        if (quantity.isEmpty()) {
+            quantity = currentEtRow.optString("QUNANTITY", "").trim();
         }
         if (quantity.isEmpty()) {
             quantity = Util.convertToDoubleString(String.valueOf(currentMaxQty));
@@ -982,7 +1170,10 @@ public class FragmentPTLGrtHubSortingScanCrate extends Fragment implements View.
             JSONObject row = pendingScans.optJSONObject(i);
             if (row != null) {
                 try {
-                    row.put("HUB_MAP_CRATE", hubMapCrate);
+                    String hub = row.optString("HUB", "");
+                    if (!LTAP_PRO_HUB.equalsIgnoreCase(hub)) {
+                        row.put("HUB_MAP_CRATE", hubMapCrate);
+                    }
                     row.put("EMPTY_CRATE", emptyCrate);
                     row.put("MSA_CRATE", validatedCrate);
                 } catch (JSONException e) {
@@ -1043,7 +1234,17 @@ public class FragmentPTLGrtHubSortingScanCrate extends Fragment implements View.
             }
             double scanQty = Util.convertStringToDouble(storedRow.optString("SCAN_QTY", "0"));
             String hub = storedRow.optString("HUB", "").trim();
-            String lgpla = !TextUtils.isEmpty(hubMapCrate) ? hubMapCrate : hub;
+            String rowCrate = storedRow.optString("HUB_MAP_CRATE", "").trim();
+            String lgpla;
+            if (LTAP_PRO_HUB.equalsIgnoreCase(hub)) {
+                lgpla = LTAP_PRO_HUB;
+            } else if (!TextUtils.isEmpty(hubMapCrate)) {
+                lgpla = hubMapCrate;
+            } else if (!TextUtils.isEmpty(rowCrate)) {
+                lgpla = rowCrate;
+            } else {
+                lgpla = hub;
+            }
 
             JSONObject requestRow = new JSONObject();
             requestRow.put("LGNUM", "");
@@ -1178,6 +1379,9 @@ public class FragmentPTLGrtHubSortingScanCrate extends Fragment implements View.
             if (!responsebody.has("EX_RETURN") || !(responsebody.get("EX_RETURN") instanceof JSONObject)) {
                 UIFuncs.errorSound(con);
                 box.getBox("Err", "Invalid response (EX_RETURN missing)");
+                if (request == REQUEST_TAG_HUB) {
+                    clearAfterHubTagFailure();
+                }
                 return;
             }
 
@@ -1193,9 +1397,7 @@ public class FragmentPTLGrtHubSortingScanCrate extends Fragment implements View.
                 } else if (request == REQUEST_VALIDATE_REV_CRATE) {
                     clearAfterRevCrateValidateFailure();
                 } else if (request == REQUEST_TAG_HUB) {
-                    autoTagInProgress = false;
-                    UIFuncs.enableInput(con, txtHubMapCrate);
-                    txtHubMapCrate.requestFocus();
+                    clearAfterHubTagFailure();
                 }
                 return;
             }
@@ -1219,6 +1421,9 @@ public class FragmentPTLGrtHubSortingScanCrate extends Fragment implements View.
             Log.e(TAG, "handleRfcResponse", e);
             box.getErrBox(e);
             UIFuncs.errorSound(con);
+            if (request == REQUEST_TAG_HUB) {
+                clearAfterHubTagFailure();
+            }
         }
     }
 
@@ -1240,11 +1445,15 @@ public class FragmentPTLGrtHubSortingScanCrate extends Fragment implements View.
         scannedQtyByArticleHub = new HashMap<>();
         referenceEtData = responsebody.optJSONArray("ET_DATA");
         referenceEanData = responsebody.optJSONArray("ET_EAN_DATA");
+        referenceLtapData = responsebody.optJSONArray("ET_LTAP_DATA");
         if (referenceEtData == null) {
             referenceEtData = new JSONArray();
         }
         if (referenceEanData == null) {
             referenceEanData = new JSONArray();
+        }
+        if (referenceLtapData == null) {
+            referenceLtapData = new JSONArray();
         }
 
         if (referenceEtData.length() > 0) {
@@ -1285,9 +1494,10 @@ public class FragmentPTLGrtHubSortingScanCrate extends Fragment implements View.
         txtEmptyCrateScan.requestFocus();
         persistLocalSession();
         updateActionButtons();
-        if (etDataMap.isEmpty() && eanDataMap.isEmpty()) {
+        if (etDataMap.isEmpty() && eanDataMap.isEmpty()
+                && !hasBusinessRows(referenceLtapData, "EAN11", "ARTICLE")) {
             box.getBox("No Records",
-                    "No article/EAN data returned. Unmatched scans can still be stored after confirmation.");
+                    "No article data returned for MSA Crate " + validatedCrate + ".");
         }
     }
 
@@ -1308,9 +1518,9 @@ public class FragmentPTLGrtHubSortingScanCrate extends Fragment implements View.
     }
 
     private void handleHubTagSuccess() {
-        String taggedHub = resolveHubFromEtRow(currentEtRow);
+        String taggedHub = UIFuncs.toUpperTrim(txtProposedHub);
         if (TextUtils.isEmpty(taggedHub)) {
-            taggedHub = UIFuncs.toUpperTrim(txtProposedHub);
+            taggedHub = resolveHubFromEtRow(currentEtRow);
         }
         scannedQtyByArticleHub.put(articleHubKey(currentArticle, taggedHub), currentScannedQty);
         persistLocalSession();
@@ -1365,6 +1575,24 @@ public class FragmentPTLGrtHubSortingScanCrate extends Fragment implements View.
         txtEmptyCrateScan.requestFocus();
     }
 
+    private void clearAfterHubTagFailure() {
+        autoTagInProgress = false;
+        if (LTAP_PRO_HUB.equalsIgnoreCase(UIFuncs.toUpperTrim(txtProposedHub))) {
+            hubMapCrate = LTAP_PRO_HUB;
+            setHubMapCrateText("");
+            UIFuncs.disableInput(con, txtHubMapCrate);
+            lastArticleScanValue = "";
+            lastArticleScanAtMs = 0;
+            UIFuncs.enableInput(con, txtScanArticle);
+            txtScanArticle.requestFocus();
+            return;
+        }
+        hubMapCrate = "";
+        txtHubMapCrate.setText("");
+        UIFuncs.enableInput(con, txtHubMapCrate);
+        txtHubMapCrate.requestFocus();
+    }
+
     private void resetAfterFloorChange() {
         validatedCrate = "";
         emptyCrate = "";
@@ -1374,6 +1602,7 @@ public class FragmentPTLGrtHubSortingScanCrate extends Fragment implements View.
         pendingScans = new JSONArray();
         referenceEtData = new JSONArray();
         referenceEanData = new JSONArray();
+        referenceLtapData = new JSONArray();
         etDataMap = new HashMap<>();
         eanDataMap = new HashMap<>();
         scannedQtyByArticleHub = new HashMap<>();
@@ -1424,6 +1653,7 @@ public class FragmentPTLGrtHubSortingScanCrate extends Fragment implements View.
             session.put("HUB_MAP_CRATE", hubMapCrate == null ? "" : hubMapCrate);
             session.put("ET_DATA", referenceEtData == null ? new JSONArray() : referenceEtData);
             session.put("ET_EAN_DATA", referenceEanData == null ? new JSONArray() : referenceEanData);
+            session.put("ET_LTAP_DATA", referenceLtapData == null ? new JSONArray() : referenceLtapData);
             session.put("SCANS", pendingScans == null ? new JSONArray() : pendingScans);
             JSONObject scannedQuantities = new JSONObject();
             for (Map.Entry<String, Double> entry : scannedQtyByArticleHub.entrySet()) {
@@ -1463,6 +1693,10 @@ public class FragmentPTLGrtHubSortingScanCrate extends Fragment implements View.
             referenceEtData = session.optJSONArray("ET_DATA");
             referenceEanData = session.optJSONArray("ET_EAN_DATA");
             pendingScans = session.optJSONArray("SCANS");
+            referenceLtapData = session.optJSONArray("ET_LTAP_DATA");
+            if (referenceLtapData == null) {
+                referenceLtapData = new JSONArray();
+            }
             if (referenceEtData == null) {
                 referenceEtData = new JSONArray();
             }
@@ -1565,15 +1799,14 @@ public class FragmentPTLGrtHubSortingScanCrate extends Fragment implements View.
 
     private void updateActionButtons() {
         boolean hasUnsavedScans = pendingScans != null && pendingScans.length() > 0;
-        boolean hasMsaCrate = !TextUtils.isEmpty(validatedCrate)
-                || !TextUtils.isEmpty(UIFuncs.toUpperTrim(txtCrate));
         if (btnBack != null) {
             btnBack.setEnabled(!hasUnsavedScans);
             btnBack.setAlpha(hasUnsavedScans ? 0.45f : 1f);
         }
         if (btnEmpty != null) {
-            btnEmpty.setEnabled(hasMsaCrate);
-            btnEmpty.setAlpha(hasMsaCrate ? 1f : 0.45f);
+            // EMPTY button is intentionally always disabled.
+            btnEmpty.setEnabled(false);
+            btnEmpty.setAlpha(0.45f);
         }
         if (btnSave != null) {
             btnSave.setEnabled(hasUnsavedScans);
@@ -1613,9 +1846,7 @@ public class FragmentPTLGrtHubSortingScanCrate extends Fragment implements View.
             } else if (request == REQUEST_VALIDATE_REV_CRATE) {
                 clearAfterRevCrateValidateFailure();
             } else if (request == REQUEST_TAG_HUB) {
-                autoTagInProgress = false;
-                UIFuncs.enableInput(con, txtHubMapCrate);
-                txtHubMapCrate.requestFocus();
+                clearAfterHubTagFailure();
             }
         };
     }
@@ -1635,7 +1866,13 @@ public class FragmentPTLGrtHubSortingScanCrate extends Fragment implements View.
                 BackPressHandler.confirmCloseProcess(fm, requireContext());
             }
         } else if (view.getId() == R.id.btn_ptl_grt_hub_sorting_scan_crate_empty) {
-            requestEmptyShortClose();
+            // Confirm first: this is a destructive RFC and must never fire from a stray key/scan.
+            new AlertDialog.Builder(requireContext())
+                    .setTitle("Empty Crate")
+                    .setMessage("Short close / empty MSA Crate " + validatedCrate + "?")
+                    .setPositiveButton("Yes", (d, w) -> requestEmptyShortClose())
+                    .setNegativeButton("No", null)
+                    .show();
         } else if (view.getId() == R.id.btn_ptl_grt_hub_sorting_scan_crate_save) {
             savePendingScans();
         }

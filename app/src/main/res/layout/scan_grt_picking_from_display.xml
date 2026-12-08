@@ -25,27 +25,6 @@
                     android:layout_weight=".9"
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
-                    android:text="Pack Mat"
-                    android:textSize="15sp" />
-
-                <Spinner
-                    android:layout_weight="1.5"
-                    android:textSize="15sp"
-                    android:id="@+id/pack_mat_spinner"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content" />
-            </LinearLayout>
-
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:orientation="horizontal"
-                android:padding="5dp">
-
-                <TextView
-                    android:layout_weight=".9"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
                     android:text="Article/Barcode"
                     android:textSize="15sp" />
 

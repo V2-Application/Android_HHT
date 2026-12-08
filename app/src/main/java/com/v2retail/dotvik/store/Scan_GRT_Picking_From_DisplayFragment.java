@@ -21,11 +21,8 @@ import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.inputmethod.EditorInfo;
-import android.widget.AdapterView;
-import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.EditText;
-import android.widget.Spinner;
 import android.widget.TextView;
 
 import com.android.volley.AuthFailureError;
@@ -54,7 +51,6 @@ import com.v2retail.commons.Vars;
 import com.v2retail.dotvik.R;
 import com.v2retail.dotvik.modal.EtEanDataModel;
 import com.v2retail.dotvik.modal.MardModal;
-import com.v2retail.dotvik.modal.material.ETPACKMAT;
 import com.v2retail.util.AlertBox;
 import com.v2retail.util.CameraCheck;
 import com.v2retail.util.SharedPreferencesData;
@@ -86,20 +82,17 @@ public class Scan_GRT_Picking_From_DisplayFragment extends Fragment implements V
     private static final String ARG_PARAM3 = "category";
 
     private static final int REQUEST_SAVE = 5401;
-    private static final int REQUEST_PACK_DATA = 5402;
     private static final int REQUEST_STOCK_DATA = 5403;
 
     ArrayList<Integer> rows_index = new ArrayList<>();
     // TODO: Rename and change types of parameters
     private ArrayList<String> mParam1_list;
-    private ArrayList<String> pac_mat_list = new ArrayList<>();
     ArrayList<ArrayList<String>> rows1;
     private String dest;
     private String source;
     private String category;
     private String scanner;
     private String TAG = Scan_GRT_Picking_From_DisplayFragment.class.getName();
-    private static final String PACK_MAT_HINT = "Select Pack Mat";
 
     Tables tables = new Tables();
     Context con;
@@ -119,7 +112,6 @@ public class Scan_GRT_Picking_From_DisplayFragment extends Fragment implements V
 
     //version 11.81
     //TextView mResponseView;
-    Spinner pack_mat_spinner;
     EditText total_sq_et;
     EditText bin_et;
     EditText article_available_stock_et;
@@ -136,7 +128,6 @@ public class Scan_GRT_Picking_From_DisplayFragment extends Fragment implements V
     private boolean requestInProgress = false;
 
     ArrayList<ArrayList<String>> dtEAN;
-    ArrayList<ETPACKMAT> packMaterialRecords;
     Map<String, EtEanDataModel> etEanRecords;
     Map<String, MardModal> etMardRecords;
     Map<String, ScannedData> scannedData;
@@ -210,33 +201,11 @@ public class Scan_GRT_Picking_From_DisplayFragment extends Fragment implements V
         article_no_et = (EditText) view.findViewById(R.id.article_no);
         tsq_et = (EditText) view.findViewById(R.id.tsq);
         asq_et = (EditText) view.findViewById(R.id.asq);
-        pack_mat_spinner = (Spinner) view.findViewById(R.id.pack_mat_spinner);
         barcode_art_et = (EditText) view.findViewById(R.id.barcode_no);
         article_available_stock_et = (EditText) view.findViewById(R.id.article_available_stock);
         //version 11.81
         //mResponseView = (TextView) view.findViewById(R.id.response); commented as view not present in layout xml
 
-        ArrayList<String> packMatHintOnly = new ArrayList<>();
-        packMatHintOnly.add(PACK_MAT_HINT);
-        ArrayAdapter<String> packMatHintAdapter = new ArrayAdapter<>(con, android.R.layout.simple_spinner_item, packMatHintOnly);
-        packMatHintAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
-        pack_mat_spinner.setAdapter(packMatHintAdapter);
-
-        pack_mat_spinner.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
-            @Override
-            public void onItemSelected(AdapterView<?> adapterView, View view, int i, long l) {
-                if (i > 0) {
-                    barcode_art_et.requestFocus();
-                } else {
-                    barcode_art_et.setText("");
-                }
-            }
-
-            @Override
-            public void onNothingSelected(AdapterView<?> adapterView) {
-                barcode_art_et.setText("");
-            }
-        });
         back.setOnClickListener(this);
         //version 11.81
         //barcode_scan.setOnClickListener(this);
@@ -279,7 +248,7 @@ public class Scan_GRT_Picking_From_DisplayFragment extends Fragment implements V
             }
         });
 
-        // Also catch Enter/keypad done from hardware scanner when Pack Mat is not selected.
+        // Also catch Enter/keypad done from hardware scanner.
         barcode_art_et.setOnKeyListener(new View.OnKeyListener() {
             @Override
             public boolean onKey(View v, int keyCode, KeyEvent event) {
@@ -297,7 +266,6 @@ public class Scan_GRT_Picking_From_DisplayFragment extends Fragment implements V
 
         try {
             clearData();
-            getPACMaterial();
         } catch (Exception e) {
             box.getErrBox(e);
         }
@@ -316,21 +284,6 @@ public class Scan_GRT_Picking_From_DisplayFragment extends Fragment implements V
         etMardRecords = new HashMap<>();
         scannedEanData = new HashMap<>();
         barcode_art_et.requestFocus();
-    }
-
-    private boolean isPackMatSelected() {
-        return pack_mat_spinner != null
-                && pack_mat_spinner.getSelectedItemPosition() > 0
-                && pack_mat_spinner.getSelectedItem() != null
-                && !PACK_MAT_HINT.equals(pack_mat_spinner.getSelectedItem().toString());
-    }
-
-    private void showSelectPackMatMessage() {
-        box.getBox("Pack Mat", "Please select Pack Material first.");
-        if (barcode_art_et != null) {
-            barcode_art_et.setText("");
-            barcode_art_et.requestFocus();
-        }
     }
 
     // Clears the Article/Barcode field and returns focus to it so the user can rescan.
@@ -366,32 +319,7 @@ public class Scan_GRT_Picking_From_DisplayFragment extends Fragment implements V
         }
     }
 
-    private void getPACMaterial() {
-        JSONObject args = new JSONObject();
-        try {
-            args.put("bapiname", Vars.ZWM_GET_PACKING_MATERIAL);
-            args.put("IM_LGNUM", "V2R");
-            showProcessingAndSubmit(Vars.ZWM_GET_PACKING_MATERIAL, REQUEST_PACK_DATA, args);
-        } catch (JSONException e) {
-            e.printStackTrace();
-            if(dialog!=null) {
-                dialog.dismiss();
-                dialog = null;
-            }
-            AlertBox box = new AlertBox(getContext());
-            box.getErrBox(e);
-        }
-    }
     /** Dev JSON RFC adapter returns data rows only; production SAP often prefixes tables with a header row at index 0. */
-    private static boolean isPackMatHeaderRow(JSONObject row) {
-        if (row == null) {
-            return true;
-        }
-        String maktx = row.optString("MAKTX", "").trim();
-        String matnr = row.optString("MATNR", "").trim();
-        return "MAKTX".equalsIgnoreCase(maktx) || "MATNR".equalsIgnoreCase(matnr);
-    }
-
     private static boolean isEanDataHeaderRow(JSONObject row) {
         if (row == null) {
             return true;
@@ -438,42 +366,10 @@ public class Scan_GRT_Picking_From_DisplayFragment extends Fragment implements V
         return "E".equals(type) || "A".equals(type);
     }
 
-    private void populatePackMaterial(JSONObject responsebody){
-        try{
-            packMaterialRecords = new ArrayList<>();
-            JSONArray arrPackMaterial = responsebody.getJSONArray("ET_PACK_MAT");
-            int len = arrPackMaterial.length();
-            for (int recordIndex = 0; recordIndex < len; recordIndex++) {
-                JSONObject row = arrPackMaterial.getJSONObject(recordIndex);
-                if (isPackMatHeaderRow(row)) {
-                    continue;
-                }
-                packMaterialRecords.add(new Gson().fromJson(row.toString(), ETPACKMAT.class));
-            }
-            if(!packMaterialRecords.isEmpty()){
-                ArrayList<String> materials = new ArrayList<>();
-                materials.add(PACK_MAT_HINT);
-                for (ETPACKMAT packMat: packMaterialRecords) {
-                    materials.add(UIFuncs.removeLeadingZeros(packMat.getMATNR()));
-                }
-                ArrayAdapter<String> dataAdapter = new ArrayAdapter<String>(con, android.R.layout.simple_spinner_item, materials);
-                dataAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
-                pack_mat_spinner.setAdapter(dataAdapter);
-                pack_mat_spinner.setSelection(0);
-            }
-        }catch (Exception exce){
-            box.getErrBox(exce);
-        }
-    }
-
     @SuppressLint("SetTextI18n")
     private void validateEan(String ean){
         ean = ean != null ? ean.trim().toUpperCase() : "";
         if (ean.isEmpty()) {
-            return;
-        }
-        if (!isPackMatSelected()) {
-            showSelectPackMatMessage();
             return;
         }
         EtEanDataModel eanModel = null;
@@ -589,12 +485,10 @@ public class Scan_GRT_Picking_From_DisplayFragment extends Fragment implements V
     }
 
     private void saveDataToServer() {
-        if (!isPackMatSelected()) {
-            showSelectPackMatMessage();
-            return;
-        }
         JSONObject args = new JSONObject();
         try {
+            // ZWM_ST_GRT_0001_TO_0018 import params only:
+            // IM_WERKS, IM_LGORT_SRC, IM_LGORT_DEST, IM_WERKS_DES, IM_USER, IM_LGNUM, IM_PACK_MAT, IM_CATEGORY (+ IT_DATA table)
             args.put("bapiname", Vars.ZWM_ST_GRT_0001_TO_0018);
             args.put("IM_WERKS", WERKS);
             args.put("IM_LGORT_SRC", source);
@@ -602,8 +496,8 @@ public class Scan_GRT_Picking_From_DisplayFragment extends Fragment implements V
             args.put("IM_WERKS_DES", WERKS);
             args.put("IM_USER", USER);
             args.put("IM_LGNUM", "SDC");
-            args.put("IM_PACK_MAT", pack_mat_spinner.getSelectedItem().toString());
-            args.put("IM_CATEGORY", category);
+            args.put("IM_PACK_MAT", "");
+            args.put("IM_CATEGORY", category != null ? category : "");
 
             JSONArray arrItData = new JSONArray();
             for(Map.Entry<String, ScannedData> data: scannedData.entrySet()) {
@@ -746,8 +640,6 @@ public class Scan_GRT_Picking_From_DisplayFragment extends Fragment implements V
                                     resetBarcodeInput();
                                 }
                             });
-                        } else if (request == REQUEST_PACK_DATA) {
-                            populatePackMaterial(responsebody);
                         } else if (request == REQUEST_STOCK_DATA) {
                             setStockData(responsebody);
                         } else if (request == REQUEST_SAVE) {

@@ -527,8 +527,6 @@ public class FullHuPutwayFragment extends Fragment implements View.OnClickListen
 
         }else {
             dialog.dismiss();
-            loadSaveData();
-
         }
 
 
@@ -587,17 +585,18 @@ public class FullHuPutwayFragment extends Fragment implements View.OnClickListen
                             JSONObject returnobj = responsebody.getJSONObject("EX_RETURN");
                             if (returnobj != null) {
                                 String type = returnobj.getString("TYPE");
+                                String message = returnobj.optString("MESSAGE", "");
                                 if (type != null)
                                     if (type.equals("E")) {
                                         AlertBox box = new AlertBox(getContext());
-                                        box.getBox("Err", returnobj.getString("MESSAGE"));
+                                        box.getBox("Err", message);
                                         binEt.setText("");
                                         binEt.requestFocus();
                                         return;
                                     } else {
-
-                                        binEt.requestFocus();
-                                        binEt.setText("");
+                                        AlertBox box = new AlertBox(getContext());
+                                        box.getBox("Success", message);
+                                        reset();
                                         return;
                                     }
                             }

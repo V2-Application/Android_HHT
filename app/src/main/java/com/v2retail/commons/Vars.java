@@ -170,10 +170,29 @@ public class Vars {
      */
     public static String ZWM_ST_GRT_0018_TO_0005 = "ZWM_ST_GRT_0018_TO_0005";
     /**
-     * Scan GRT Picking From Display — save 0001 → 0018
-     * (IM_WERKS, IM_LGORT_SRC, IM_LGORT_DEST, IM_WERKS_DES, IM_USER, IM_LGNUM, IM_PACK_MAT, IM_CATEGORY, IT_DATA).
+     * Scan GRT Picking From Display — save 0001 → 0018.
+     * Import: IM_WERKS, IM_LGORT_SRC, IM_LGORT_DEST, IM_WERKS_DES, IM_USER, IM_LGNUM, IM_PACK_MAT, IM_CATEGORY.
+     * Tables: IT_DATA. Pack Mat is optional and not collected on this screen.
      */
     public static String ZWM_ST_GRT_0001_TO_0018 = "ZWM_ST_GRT_0001_TO_0018";
+    /**
+     * HU Transfer (0005 to 0019) — scan HU auto-calls this RFC.
+     * Import: IM_USER, IM_WERKS, IM_HU. Export: EX_RETURN (BAPIRET2).
+     */
+    public static String ZWM_REV_ST_GRT_0005_TO_0019 = "ZWM_REV_ST_GRT_0005_TO_0019";
+    /**
+     * Article Reversal (0019 to 0001) — after HU scan, load article lines.
+     * Import: IM_USER, IM_HU, IM_STORE. Export: EX_RETURN.
+     * Table ET_DATA (ZWM_REV_ST_GRT_HU_TT / ZWM_REV_ST_GRT_HU_ST): ARTICLE, QUNANTITY, EAN, PENDING_HU_QTY.
+     * Revrsd Qty is the sum of PENDING_HU_QTY.
+     */
+    public static String ZWM_REV_ST_GRT_HU = "ZWM_REV_ST_GRT_HU";
+    /**
+     * Article Reversal (0019 to 0001) — save scanned articles.
+     * Import: IM_USER, IM_HU, IM_STORE, IM_HU_CLOSE.
+     * Table ET_DATA (ZWM_REV_ST_GRT_HU_TT): ARTICLE, QUNANTITY, EAN. Export: EX_RETURN.
+     */
+    public static String ZWM_REV_ST_GRT_0019_TO_0001 = "ZWM_REV_ST_GRT_0019_TO_0001";
     public static String ZWM_GET_PACKING_MATERIAL = "ZWM_GET_PACKING_MATERIAL";
     /** Store GRT Process — fetch picklist numbers for a source site. Returns table ET_PICKLIST_NO. */
     public static String ZWM_ST_GRT_PICKLIST_RFC = "ZWM_ST_GRT_PICKLIST_RFC";
@@ -264,6 +283,12 @@ public class Vars {
     public static String ZWM_PALATE_RECEIVE = "ZWM_PALATE_RECEIVE";
     public static String ZWM_EXTERNAL_HU_VALIDATE = "ZWM_EXTERNAL_HU_VALIDATE";
     public static String ZWM_ACTUAL_HU_SAVE = "ZWM_ACTUAL_HU_SAVE";
+    /** Inbound → Excess HU Save — scan HU (IM_WERKS, IM_HU → EX_RETURN). */
+    public static String ZINV_STORE_ACCESS = "ZINV_STORE_ACCESS";
+    /** Inbound → Store Short HU Movement — get HU list (IM_PLANT, IM_INVOICE → EX_RETURN, ET_HU[HU]). */
+    public static String ZINV_GET_HU_LIST = "ZINV_GET_HU_LIST";
+    /** Inbound → Store Short HU Movement — SAVE / post HU to 0003 (IM_HU, IM_STORE, IM_INVOICE → EX_RETURN). */
+    public static String ZINV_POST_HU_0003 = "ZINV_POST_HU_0003";
     /** Inward → V01 HU TRF PRINT — get HU (IM_USER, IM_PLANT, IM_PO, IM_CRATE → EX_RETURN, EX_HU). */
     public static String ZWM_V01_HUTRF_RFC = "ZWM_V01_HUTRF_RFC";
     /** MSA & V01 Picklist Picking — V01-HU picklist numbers (IM_USER, IM_PLANT → EX_RETURN, ET_PICKLIST.PICK_NO). */

@@ -28,7 +28,7 @@ public class InboundFragment extends Fragment implements View.OnClickListener {
 
     Button hru_grc;
     Button grc_putway;
-    Button floor_to_processg,fullHuPutway,huWiseGateEntry,storeBinConsPutway,putway_0002;
+    Button floor_to_processg,fullHuPutway,huWiseGateEntry,storeBinConsPutway,putway_0002,storeAccessHu;
     Button proceesg_to_msa;
     Button article_scan;
     Button storeBinConsolidation;
@@ -91,6 +91,7 @@ public class InboundFragment extends Fragment implements View.OnClickListener {
         putway_0002 = (Button) view.findViewById(R.id.msa_inbound_putway_0002);
         storeBinConsolidation = (Button) view.findViewById(R.id.storeBinConsolidation);
         storeBinConsPutway = (Button) view.findViewById(R.id.storeBinConsPutway);
+        storeAccessHu = (Button) view.findViewById(R.id.storeAccessHu);
 
         try {
             hru_grc.setOnClickListener(this);
@@ -102,6 +103,7 @@ public class InboundFragment extends Fragment implements View.OnClickListener {
             storeBinConsolidation.setOnClickListener(this);
             storeBinConsPutway.setOnClickListener(this);
             putway_0002.setOnClickListener(this);
+            storeAccessHu.setOnClickListener(this);
 
         } catch (Exception e) {
             box.getErrBox(e);
@@ -189,6 +191,10 @@ public class InboundFragment extends Fragment implements View.OnClickListener {
 
             case R.id.storeBinConsolidation:
                 fragment = new StoreBinConsolidationFragment();
+                break;
+
+            case R.id.storeAccessHu:
+                fragment = StoreAccessHuFragment.newInstance();
                 break;
         }
 

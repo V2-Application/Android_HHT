@@ -66,6 +66,9 @@ public class FragmentCrateWisePutwayNext extends Fragment implements View.OnClic
     private static final String ARG_EBELN = "EBELN";
     private static final String ARG_MBLNR = "MBLNR";
     private static final String ARG_ET_DATA = "ET_DATA";
+    private static final String PREF_LAST_CRATE = "CRATE_WISE_LAST_CRATE";
+    private static final String PREF_LAST_BIN = "CRATE_WISE_LAST_BIN";
+    private static final String PREF_ASSIGNMENTS = "CRATE_WISE_ASSIGNMENTS";
 
     private EditText txtMsaBin;
     private EditText txtCrate;
@@ -79,6 +82,7 @@ public class FragmentCrateWisePutwayNext extends Fragment implements View.OnClic
     private final Map<String, String> validBins = new LinkedHashMap<>();
     private ScannedAdapter adapter;
     private AlertBox box;
+    private SharedPreferencesData prefs;
     private ProgressDialog dialog;
     private String url = "";
     private String werks = "";
@@ -108,10 +112,10 @@ public class FragmentCrateWisePutwayNext extends Fragment implements View.OnClic
                              Bundle savedInstanceState) {
         View view = inflater.inflate(R.layout.fragment_crate_wise_putway_next, container, false);
         box = new AlertBox(getContext());
-        SharedPreferencesData data = new SharedPreferencesData(getContext());
-        url = data.read("URL");
-        werks = data.read("WERKS");
-        user = data.read("USER");
+        prefs = new SharedPreferencesData(getContext());
+        url = prefs.read("URL");
+        werks = prefs.read("WERKS");
+        user = prefs.read("USER");
         Bundle args = getArguments();
         if (args != null) {
             ebeln = args.getString(ARG_EBELN, "");
@@ -323,8 +327,9 @@ public class FragmentCrateWisePutwayNext extends Fragment implements View.OnClic
     }
 
     /**
-     * Keeps every crate and quantity in place, and fills the bin column in RFC order.
-     * A bin already assigned to a crate stays on that crate's row.
+     * Keeps every crate and quantity in place, and fills the bin column in RFC order
+     * so the Bin column is not blank. A bin already assigned via Bin Scan stays on that
+     * crate's row and remains at the top.
      */
     private void placeBinsInSequence() {
         Map<String, String> assignedBinByRow = new LinkedHashMap<>();
@@ -344,19 +349,25 @@ public class FragmentCrateWisePutwayNext extends Fragment implements View.OnClic
             }
         }
 
-        List<CrateQty> crates = new ArrayList<>(crateCatalog.values());
         rows.clear();
-        int openBinCursor = 0;
-        for (CrateQty crate : crates) {
-            String assignedBin = assignedBinByRow.get(rowKey(crate.ebeln, crate.mblnr, crate.crate));
-            if (assignedBin != null) {
-                rows.add(new ScannedRow("", assignedBin, crate.crate, crate.qty, true,
-                        crate.ebeln, crate.mblnr));
-            } else {
-                String bin = openBinCursor < openBins.size() ? openBins.get(openBinCursor++) : "";
-                rows.add(new ScannedRow("", bin, crate.crate, crate.qty, false,
-                        crate.ebeln, crate.mblnr));
+        // Assigned (Bin Scan) rows stay on top.
+        for (Map.Entry<String, String> entry : assignedBinByRow.entrySet()) {
+            CrateQty crate = crateCatalog.get(entry.getKey());
+            if (crate == null) {
+                continue;
             }
+            rows.add(new ScannedRow("", entry.getValue(), crate.crate, crate.qty, true,
+                    crate.ebeln, crate.mblnr));
+        }
+        // Fill remaining crates with suggested MSA bins so Bin is not blank.
+        int openBinCursor = 0;
+        for (CrateQty crate : crateCatalog.values()) {
+            if (assignedBinByRow.containsKey(rowKey(crate.ebeln, crate.mblnr, crate.crate))) {
+                continue;
+            }
+            String bin = openBinCursor < openBins.size() ? openBins.get(openBinCursor++) : "";
+            rows.add(new ScannedRow("", bin, crate.crate, crate.qty, false,
+                    crate.ebeln, crate.mblnr));
         }
         while (openBinCursor < openBins.size()) {
             rows.add(new ScannedRow("", openBins.get(openBinCursor++), "", "", false, "", ""));
@@ -412,7 +423,7 @@ public class FragmentCrateWisePutwayNext extends Fragment implements View.OnClic
                     alreadyAssigned++;
                     continue;
                 }
-                // Keep every scanned row (same crate under different EBELN/MBLNR stays separate).
+                // Keep every scanned crate in catalog and show it in the table (Bin empty until Bin Scan).
                 String catalogKey = rowKey(rowEbeln, rowMblnr, crate);
                 crateCatalog.put(catalogKey, new CrateQty(crate, qty, rowEbeln, rowMblnr));
                 rows.add(new ScannedRow(String.valueOf(rows.size() + 1), "", crate, qty,
@@ -420,7 +431,7 @@ public class FragmentCrateWisePutwayNext extends Fragment implements View.OnClic
             }
         }
         adapter.notifyDataSetChanged();
-        if (rows.isEmpty()) {
+        if (crateCatalog.isEmpty()) {
             String message = alreadyAssigned > 0
                     ? "All crates already have a bin assigned."
                     : "No crate quantity found.";
@@ -545,6 +556,7 @@ public class FragmentCrateWisePutwayNext extends Fragment implements View.OnClic
         ebeln = knownCrate.ebeln;
         mblnr = knownCrate.mblnr;
         txtQty.setText(knownCrate.qty);
+        storeScannedCrate(knownCrate);
         txtBin.requestFocus();
     }
 
@@ -664,11 +676,18 @@ public class FragmentCrateWisePutwayNext extends Fragment implements View.OnClic
         }
         crateRow.assigned = true;
         crateRow.bin = matchedBin;
+        // Move assigned crate+bin row to the top.
+        if (crateIndex > 0) {
+            rows.remove(crateIndex);
+            rows.add(0, crateRow);
+            crateIndex = 0;
+        }
         renumberRows();
         adapter.notifyDataSetChanged();
-        final int scrollTo = crateIndex;
+        storeScannedBinAssignment(crateRow);
+        // Keep Bin input as scanned — cleared only after successful Save.
         if (crateList != null) {
-            crateList.scrollToPosition(scrollTo);
+            crateList.scrollToPosition(0);
         }
     }
 
@@ -795,26 +814,28 @@ public class FragmentCrateWisePutwayNext extends Fragment implements View.OnClic
             return;
         }
         String crate = text(txtCrate);
-        int crateIndex = indexOfAssignedRow(ebeln, mblnr, crate);
-        if (crateIndex < 0) {
-            crateIndex = indexOfCrateRow(ebeln, mblnr, crate);
-        }
-        String bin = crateIndex >= 0 ? rows.get(crateIndex).bin : "";
-        String saveEbeln = crateIndex >= 0 && !TextUtils.isEmpty(rows.get(crateIndex).ebeln)
-                ? rows.get(crateIndex).ebeln : ebeln;
-        if (TextUtils.isEmpty(bin)) {
-            bin = text(txtBin);
-        }
-        if (TextUtils.isEmpty(bin)) {
-            box.getBox("Alert", "Please scan Bin.");
-            txtBin.requestFocus();
-            return;
-        }
         if (TextUtils.isEmpty(crate)) {
             box.getBox("Alert", "Please scan Crate.");
             txtCrate.requestFocus();
             return;
         }
+        // Bin must be assigned via Bin Scan — suggested MSA table bins are not enough.
+        int assignedIndex = indexOfAssignedRow(ebeln, mblnr, crate);
+        if (assignedIndex < 0) {
+            UIFuncs.errorSound(getContext());
+            box.getBox("Alert", "Please scan Bin against this Crate.");
+            txtBin.requestFocus();
+            return;
+        }
+        ScannedRow assigned = rows.get(assignedIndex);
+        String bin = assigned.bin;
+        if (TextUtils.isEmpty(bin)) {
+            UIFuncs.errorSound(getContext());
+            box.getBox("Alert", "Please scan Bin against this Crate.");
+            txtBin.requestFocus();
+            return;
+        }
+        String saveEbeln = !TextUtils.isEmpty(assigned.ebeln) ? assigned.ebeln : ebeln;
         if (TextUtils.isEmpty(saveEbeln)) {
             box.getBox("Alert", "Please select PO No.");
             return;
@@ -856,14 +877,109 @@ public class FragmentCrateWisePutwayNext extends Fragment implements View.OnClic
             box.getBox("Err", message);
             return;
         }
-        if (!TextUtils.isEmpty(message)) {
-            box.getBox("Success", message, (dialog, which) -> focusCrateScan());
-        }
-        removeSavedRow(text(txtCrate));
+        String savedCrate = text(txtCrate);
+        removeSavedRow(savedCrate);
+        clearStoredAssignment(savedCrate);
         txtCrate.setText("");
         txtQty.setText("");
         txtBin.setText("");
-        focusCrateScan();
+        if (!TextUtils.isEmpty(message)) {
+            box.getBox("Success", message, (dialog, which) -> prepareNextScan());
+        } else {
+            prepareNextScan();
+        }
+    }
+
+    /** Clear scan fields are already empty; focus Crate for the next scan cycle. */
+    private void prepareNextScan() {
+        if (txtCrate != null) {
+            txtCrate.requestFocus();
+        }
+        UIFuncs.hideKeyboard(getActivity());
+    }
+
+    private void storeScannedCrate(CrateQty crate) {
+        if (prefs == null || crate == null) {
+            return;
+        }
+        prefs.write(PREF_LAST_CRATE, crate.crate);
+        try {
+            JSONObject item = new JSONObject();
+            item.put("CRATE", crate.crate);
+            item.put("QTY", crate.qty);
+            item.put("EBELN", crate.ebeln);
+            item.put("MBLNR", crate.mblnr);
+            prefs.write(PREF_LAST_CRATE + "_DETAIL", item.toString());
+        } catch (JSONException ignored) {
+        }
+    }
+
+    private void storeScannedBinAssignment(ScannedRow row) {
+        if (prefs == null || row == null) {
+            return;
+        }
+        prefs.write(PREF_LAST_CRATE, row.crate);
+        prefs.write(PREF_LAST_BIN, row.bin);
+        try {
+            JSONArray list = readAssignments();
+            String key = rowKey(row.ebeln, row.mblnr, row.crate);
+            JSONArray updated = new JSONArray();
+            for (int i = 0; i < list.length(); i++) {
+                JSONObject item = list.optJSONObject(i);
+                if (item == null) {
+                    continue;
+                }
+                String existing = rowKey(item.optString("EBELN", ""),
+                        item.optString("MBLNR", ""), item.optString("CRATE", ""));
+                if (!key.equals(existing)) {
+                    updated.put(item);
+                }
+            }
+            JSONObject item = new JSONObject();
+            item.put("CRATE", row.crate);
+            item.put("BIN", row.bin);
+            item.put("QTY", row.qty);
+            item.put("EBELN", row.ebeln);
+            item.put("MBLNR", row.mblnr);
+            updated.put(item);
+            prefs.write(PREF_ASSIGNMENTS, updated.toString());
+            prefs.write(PREF_LAST_BIN + "_DETAIL", item.toString());
+        } catch (JSONException ignored) {
+        }
+    }
+
+    private void clearStoredAssignment(String crate) {
+        if (prefs == null || TextUtils.isEmpty(crate)) {
+            return;
+        }
+        JSONArray list = readAssignments();
+        JSONArray updated = new JSONArray();
+        String crateKey = binKey(crate);
+        for (int i = 0; i < list.length(); i++) {
+            JSONObject item = list.optJSONObject(i);
+            if (item == null) {
+                continue;
+            }
+            if (!crateKey.equals(binKey(item.optString("CRATE", "")))) {
+                updated.put(item);
+            }
+        }
+        prefs.write(PREF_ASSIGNMENTS, updated.toString());
+    }
+
+    private JSONArray readAssignments() {
+        if (prefs == null) {
+            return new JSONArray();
+        }
+        String raw = prefs.read(PREF_ASSIGNMENTS);
+        if (TextUtils.isEmpty(raw)) {
+            return new JSONArray();
+        }
+        try {
+            return new JSONArray(raw);
+        } catch (JSONException e) {
+            return new JSONArray();
+        }
     }
 
     private void removeSavedRow(String crate) {
