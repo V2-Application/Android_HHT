@@ -404,12 +404,7 @@ public class Scan_GRT_Picking_From_DisplayFragment extends Fragment implements V
         int requiredQty = (int) Double.parseDouble(etMardRecords.get(matnr).getLabst());
         //int requiredQty = Integer.parseInt(eanModel.getUMREZ());
         int unitQty =  Integer.parseInt(eanModel.getUMREN());
-        if((articleScanQty + unitQty) > requiredQty){
-            box.getBox("Not Allowed", "Already scanned maximum allowed quantity");
-            barcode_art_et.setText("");
-            barcode_art_et.requestFocus();
-            return;
-        }
+        // Available stock is shown for reference. Scan qty may go above it and is still saved.
 
         eanData.setQty(eanScanQty + unitQty);
         data.setQty(articleScanQty + unitQty);

@@ -240,7 +240,7 @@ After deploy, Azure restarts the service. In-memory `_sessions`, `_deviceSerials
 ### SAP environments
 - **Dev:** `192.168.144.174`, client `210` — use for all new controller work
 - **Quality:** `192.168.144.179`, client `600`
-- **Production:** `192.168.144.170`, client `600`
+- **Production:** `192.168.144.170`, client `600`, instance `170 00`
 - **Never use:** `192.168.144.46`
 
 ---
@@ -520,6 +520,7 @@ C# closures (lambdas) cannot access local variables from the enclosing method un
 - **Dev client:** `210` on `.174`
 - **Production client:** `600` on `.170`
 - **S4P system ID:** `/02`
+- **Instance:** `170 00`
 
 ---
 
